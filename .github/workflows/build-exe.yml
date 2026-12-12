@@ -5,13 +5,16 @@ on:
     branches: [main]
   workflow_dispatch: # ručné spustenie cez tlačidlo "Run workflow"
 
+permissions:
+  contents: write # potrebné na vytvorenie release
+
 jobs:
   build:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
@@ -29,7 +32,13 @@ jobs:
           ./dist/scan_to_pdf.exe smoke -o smoke.pdf
           test -s smoke.pdf
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: scan_to_pdf-windows
-          path: dist/scan_to_pdf.exe
+      - name: Publish release "latest"
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest dist/scan_to_pdf.exe \
+            --title "Sken do PDF (najnovšia verzia)" \
+            --notes "Automaticky zostavené z commitu ${GITHUB_SHA::7}. Stiahni scan_to_pdf.exe nižšie." \
+            --target "$GITHUB_SHA"
