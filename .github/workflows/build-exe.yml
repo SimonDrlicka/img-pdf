@@ -1,0 +1,35 @@
+name: Build Windows exe
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: # ručné spustenie cez tlačidlo "Run workflow"
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install opencv-python-headless numpy pillow pillow-heif pyinstaller
+
+      - name: Build exe
+        run: pyinstaller --onefile --windowed --name scan_to_pdf --collect-submodules pillow_heif scan_to_pdf.py
+
+      - name: Smoke test
+        shell: bash
+        run: |
+          mkdir smoke
+          python -c "import numpy as np,cv2; im=np.full((800,600,3),200,np.uint8); cv2.putText(im,'TEST',(50,400),0,3,(20,20,20),6); cv2.imwrite('smoke/a.jpg',im)"
+          ./dist/scan_to_pdf.exe smoke -o smoke.pdf
+          test -s smoke.pdf
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scan_to_pdf-windows
+          path: dist/scan_to_pdf.exe

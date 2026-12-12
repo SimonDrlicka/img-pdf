@@ -1,0 +1,5 @@
+opencv-python>=4.8
+numpy>=1.24
+pillow>=10.0
+# voliteľné, len pre HEIC fotky z iPhonu:
+# pillow-heif>=0.13
