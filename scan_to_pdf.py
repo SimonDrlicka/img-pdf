@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
 Zoberie všetky obrázky z priečinka a spraví z nich "vybielené" PDF
-(ako Adobe Scan): oreže podľa papiera, odstráni tiene, papier je biely, text čierny.
+(ako Adobe Scan): odstráni tiene, papier je biely, text čierny.
 Strany sú zoradené podľa času odfotenia (EXIF), inak podľa času súboru.
 
 Použitie:
     python scan_to_pdf.py                     # okno (GUI)
-    python scan_to_pdf.py <priecinok> [-o vystup.pdf] [--mode gray|bw|color] [--no-crop]
+    python scan_to_pdf.py <priecinok> [-o vystup.pdf] [--mode gray|bw|color]
 """
 import argparse
 import re
@@ -57,51 +57,6 @@ def load_image(path: Path) -> np.ndarray:
     return cv2.cvtColor(np.array(img), cv2.COLOR_RGB2BGR)
 
 
-def order_corners(pts: np.ndarray) -> np.ndarray:
-    """Zoradí 4 rohy: ľavý horný, pravý horný, pravý dolný, ľavý dolný."""
-    s, d = pts.sum(axis=1), np.diff(pts, axis=1).ravel()
-    return np.array([pts[np.argmin(s)], pts[np.argmin(d)],
-                     pts[np.argmax(s)], pts[np.argmax(d)]], dtype=np.float32)
-
-
-def find_paper(img: np.ndarray) -> np.ndarray | None:
-    """Nájde 4 rohy papiera (v súradniciach originálu), alebo None."""
-    h, w = img.shape[:2]
-    scale = 800 / max(h, w)
-    small = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
-    gray = cv2.GaussianBlur(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY), (5, 5), 0)
-    edges = cv2.dilate(cv2.Canny(gray, 50, 150), np.ones((3, 3), np.uint8))
-
-    contours, _ = cv2.findContours(edges, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
-    area_total = small.shape[0] * small.shape[1]
-    for c in sorted(contours, key=cv2.contourArea, reverse=True)[:10]:
-        area = cv2.contourArea(c)
-        if area < 0.2 * area_total:  # príliš malé, papier to nebude
-            break
-        if area > 0.98 * area_total:  # okraj celej fotky, nie papier
-            continue
-        approx = cv2.approxPolyDP(c, 0.02 * cv2.arcLength(c, True), True)
-        if len(approx) == 4 and cv2.isContourConvex(approx):
-            return order_corners(approx.reshape(4, 2) / scale)
-    return None
-
-
-def crop_to_paper(img: np.ndarray, log=print) -> np.ndarray:
-    """Oreže a vyrovná perspektívu podľa papiera; ak ho nenájde, vráti originál."""
-    corners = find_paper(img)
-    if corners is None:
-        log("    papier sa nenašiel, ponechávam celý obrázok")
-        return img
-    tl, tr, br, bl = corners
-    width = int(max(np.linalg.norm(br - bl), np.linalg.norm(tr - tl)))
-    height = int(max(np.linalg.norm(tr - br), np.linalg.norm(tl - bl)))
-    if width < 50 or height < 50:  # degenerovaný štvoruholník
-        return img
-    dst = np.array([[0, 0], [width - 1, 0], [width - 1, height - 1], [0, height - 1]], np.float32)
-    m = cv2.getPerspectiveTransform(corners, dst)
-    return cv2.warpPerspective(img, m, (width, height), flags=cv2.INTER_CUBIC)
-
-
 def flatten_background(channel: np.ndarray) -> np.ndarray:
     """Vydelí kanál odhadom pozadia -> odstráni tiene a nerovnomerné osvetlenie."""
     h, w = channel.shape
@@ -132,7 +87,7 @@ def whiten(img: np.ndarray, mode: str) -> np.ndarray:
     return levels(flat)
 
 
-def build_pdf(folder: Path, output: Path | None = None, mode: str = "gray", crop: bool = True,
+def build_pdf(folder: Path, output: Path | None = None, mode: str = "gray",
               dpi: int = 200, quality: int = 85, log=print) -> Path:
     if not folder.is_dir():
         raise ValueError(f"Priečinok neexistuje: {folder}")
@@ -144,10 +99,7 @@ def build_pdf(folder: Path, output: Path | None = None, mode: str = "gray", crop
     pages = []
     for i, f in enumerate(files, 1):
         log(f"[{i}/{len(files)}] {f.name}")
-        img = load_image(f)
-        if crop:
-            img = crop_to_paper(img, log)
-        page = Image.fromarray(whiten(img, mode))
+        page = Image.fromarray(whiten(load_image(f), mode))
         pages.append(page.convert("1") if mode == "bw" else page)
 
     extra = {} if mode == "bw" else {"quality": quality}  # bw ide cez CCITT, nie JPEG
@@ -230,11 +182,9 @@ def main():
                     help="gray = šedotónový sken (default), bw = čisto čiernobiely, color = farebný")
     ap.add_argument("--dpi", type=int, default=200, help="DPI zapísané do PDF (default 200)")
     ap.add_argument("--quality", type=int, default=85, help="JPEG kvalita pre gray/color (default 85)")
-    ap.add_argument("--no-crop", action="store_true",
-                    help="vypne automatické orezanie a vyrovnanie podľa papiera")
     args = ap.parse_args()
     try:
-        build_pdf(args.folder, args.output, args.mode, not args.no_crop, args.dpi, args.quality)
+        build_pdf(args.folder, args.output, args.mode, args.dpi, args.quality)
     except ValueError as e:
         sys.exit(str(e))
 
